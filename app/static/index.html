@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>劳动纠纷法律检索与案例推荐</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; color: #222; line-height: 1.6; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: #666; font-size: 14px; margin-bottom: 20px; }
+  textarea { width: 100%; min-height: 90px; padding: 10px; font-size: 15px; border: 1px solid #ccc; border-radius: 8px; }
+  .row { display: flex; gap: 12px; align-items: center; margin: 12px 0 20px; flex-wrap: wrap; }
+  button { background: #1a73e8; color: #fff; border: none; padding: 10px 22px; font-size: 15px; border-radius: 8px; cursor: pointer; }
+  button:hover { background: #1557b0; }
+  select, input[type=number] { padding: 8px; font-size: 14px; border: 1px solid #ccc; border-radius: 6px; }
+  .card { border: 1px solid #ddd; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .meta { color: #666; font-size: 13px; margin-bottom: 6px; }
+  .score { color: #1a73e8; font-size: 13px; }
+  .examples { font-size: 14px; color: #555; }
+  .examples span { cursor: pointer; color: #1a73e8; text-decoration: underline; margin-right: 12px; }
+  .disclaimer { margin-top: 28px; font-size: 13px; color: #888; border-top: 1px solid #eee; padding-top: 12px; }
+  #loading { display: none; color: #666; }
+</style>
+</head>
+<body>
+<h1>劳动纠纷法律检索与案例推荐</h1>
+<p class="sub">输入案情描述，检索相关法条并推荐相似案例。纯本地 BM25 检索，不调用付费大模型。</p>
+
+<textarea id="query" placeholder="例如：公司拖欠我三个月工资，还把我辞退了"></textarea>
+<p class="examples">试试：
+  <span data-q="公司拖欠我三个月工资，还把我辞退了">拖欠工资被辞退</span>
+  <span data-q="入职八个月没签劳动合同，能要双倍工资吗">没签合同双倍工资</span>
+  <span data-q="休息日加班没有补休，加班工资怎么算">休息日加班工资</span>
+  <span data-q="公司两年没给我交社保，我想离职">未交社保离职</span>
+</p>
+<div class="row">
+  <label>类型
+    <select id="kind">
+      <option value="all">法条 + 案例</option>
+      <option value="statute">只看法条</option>
+      <option value="case">只看案例</option>
+    </select>
+  </label>
+  <label>每类条数 <input id="topk" type="number" value="5" min="1" max="20" style="width:64px"></label>
+  <button id="searchBtn">检索</button>
+  <span id="loading">检索中…</span>
+</div>
+
+<div id="results"></div>
+
+<p class="disclaimer">免责声明：本项目仅供学习研究，不构成法律意见。法条文本请以国家法律法规数据库公布的官方文本为准；案例均为示例/改编案例，非真实案件，无案号。正式维权请咨询执业律师，并注意一年仲裁时效。</p>
+
+<script>
+const $ = id => document.getElementById(id);
+document.querySelectorAll('.examples span').forEach(el => {
+  el.onclick = () => { $('query').value = el.dataset.q; doSearch(); };
+});
+$('searchBtn').onclick = doSearch;
+
+async function doSearch() {
+  const query = $('query').value.trim();
+  if (!query) { alert('请先输入案情描述'); return; }
+  $('loading').style.display = 'inline';
+  $('results').innerHTML = '';
+  try {
+    const res = await fetch('/api/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, top_k: parseInt($('topk').value) || 5, kind: $('kind').value })
+    });
+    if (!res.ok) throw new Error('检索失败：' + res.status);
+    const data = await res.json();
+    render(data);
+  } catch (e) {
+    $('results').innerHTML = '<p style="color:red">' + e.message + '</p>';
+  } finally {
+    $('loading').style.display = 'none';
+  }
+}
+
+function render(data) {
+  let html = '';
+  if (data.statutes && data.statutes.length) {
+    html += '<h2>相关法条</h2>';
+    data.statutes.forEach(s => {
+      html += `<div class="card"><h3>${s.law} ${s.article} · ${s.title} <span class="score">分数 ${s.score}</span></h3>
+        <div class="meta">${s.source}（${s.text_type || ''}）</div><div>${s.text}</div></div>`;
+    });
+  }
+  if (data.cases && data.cases.length) {
+    html += '<h2>相似案例（示例/改编）</h2>';
+    data.cases.forEach(c => {
+      html += `<div class="card"><h3>${c.title} <span class="score">分数 ${c.score}</span></h3>
+        <div class="meta">类型：${c.case_type} · ${c.source_note || ''}</div>
+        <div><b>事实：</b>${c.facts}</div><div><b>争议焦点：</b>${c.key_issue}</div>
+        <div><b>结果：</b>${c.outcome}</div>
+        <div class="meta">相关法条：${(c.related_statutes || []).join('、')}</div></div>`;
+    });
+  }
+  if (!html) html = '<p>没有找到相关结果，换个说法试试，例如加上“拖欠工资”“解除”“加班”等关键词。</p>';
+  $('results').innerHTML = html;
+}
+</script>
+</body>
+</html>
